@@ -31,6 +31,22 @@ fn find_protoc_include_dir(protoc: Option<&Path>) -> Option<PathBuf> {
     }
 }
 
+// Issue: a Windows host has no /dev/stdout or /dev/null, so protoc cannot
+// write the dependency list or discard the descriptor set on those paths.
+// NUL does not work either. protoc prefixes the path with "\\?\" and will
+// not open the NUL device.
+// Fix: both outputs are scratch files under OUT_DIR. The dependency list is
+// read back. The descriptor set is not. cfg(windows) is the build machine,
+// so a Linux host cross-compiling to Windows still uses the Unix paths.
+#[cfg(windows)]
+fn protoc_scratch_files() -> anyhow::Result<(PathBuf, PathBuf)> {
+    let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").context("OUT_DIR is not set")?);
+    Ok((
+        out_dir.join("protoc-deps.txt"),
+        out_dir.join("protoc-desc.bin"),
+    ))
+}
+
 pub struct XaiProtoBuilder {
     builder: tonic_prost_build::Builder,
     file_descriptor_set_path: Option<PathBuf>,
@@ -152,10 +168,20 @@ impl XaiProtoBuilder {
 
         // Can only process one input file when using --dependency_out=FILE.
         for proto in protos {
+            #[cfg(windows)]
+            let (dep_file, descriptor_file) = protoc_scratch_files()?;
+            #[cfg(windows)]
+            let descriptor_out = descriptor_file.display().to_string();
+
             let mut command = Command::new(protoc.unwrap_or(Path::new("protoc")));
+            #[cfg(not(windows))]
             command
                 .arg("--dependency_out=/dev/stdout")
                 .arg("--descriptor_set_out=/dev/null");
+            #[cfg(windows)]
+            command
+                .arg(format!("--dependency_out={}", dep_file.display()))
+                .arg(format!("--descriptor_set_out={descriptor_out}"));
 
             // Add protoc's well-known types include directory first (if found).
             // This is needed for Bazel sandboxed builds where protoc and its
@@ -177,19 +203,46 @@ impl XaiProtoBuilder {
             command.stderr(Stdio::inherit());
 
             let output = command.output().context("protoc command failed")?;
+            // Nothing uses the descriptor set, so delete that file. If protoc
+            // failed, delete the dependency list too. Otherwise read the list
+            // and then delete it.
+            #[cfg(windows)]
+            let _ = fs::remove_file(&descriptor_file);
             if !output.status.success() {
+                #[cfg(windows)]
+                let _ = fs::remove_file(&dep_file);
                 return Err(anyhow::anyhow!("protoc command failed"));
             }
 
+            #[cfg(not(windows))]
             let output =
                 String::from_utf8(output.stdout).context("protoc command output not UTF-8")?;
+            #[cfg(windows)]
+            let output =
+                fs::read_to_string(&dep_file).context("reading protoc dependency output")?;
+            #[cfg(windows)]
+            let _ = fs::remove_file(&dep_file);
 
             let mut lines = output.lines();
             let first_line = lines.next().context("protoc command output is empty")?;
+            #[cfg(not(windows))]
             let prefix = "/dev/null:";
+            #[cfg(not(windows))]
             let rem = first_line.strip_prefix(prefix).with_context(|| {
-                format!("protoc command output must start with /dev/null: {output:?}")
+                format!("protoc command output must start with {prefix} {output:?}")
             })?;
+            // protoc may spell the descriptor path with forward slashes.
+            #[cfg(windows)]
+            let prefix_native = format!("{descriptor_out}:");
+            #[cfg(windows)]
+            let prefix_slash = format!("{}:", descriptor_out.replace('\\', "/"));
+            #[cfg(windows)]
+            let rem = first_line
+                .strip_prefix(prefix_native.as_str())
+                .or_else(|| first_line.strip_prefix(prefix_slash.as_str()))
+                .with_context(|| {
+                    format!("protoc command output must start with {prefix_native} {output:?}")
+                })?;
             for line in iter::once(rem).chain(lines) {
                 let line = line.trim();
                 let line = line.strip_suffix("\\").unwrap_or(line);
