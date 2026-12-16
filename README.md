@@ -57,8 +57,10 @@ Requirements:
 
 - **Rust** — the toolchain is pinned by [`rust-toolchain.toml`](rust-toolchain.toml);
   `rustup` installs it automatically on first build.
-- **[DotSlash](https://dotslash-cli.com)** — required so hermetic tools under
-  [`bin/`](bin/) (notably [`bin/protoc`](bin/protoc)) can download and run.
+- **[DotSlash](https://dotslash-cli.com)** — required on macOS and Linux so
+  hermetic tools under [`bin/`](bin/) (currently only [`bin/protoc`](bin/protoc))
+  can download and run.
+  NOTE: [`bin/protoc`](bin/protoc) doesn't provide a download source for Windows; see Windows notes below for workaround.
   Install it and ensure `dotslash` is on your `PATH` **before** building:
 
   ```sh
@@ -67,16 +69,25 @@ Requirements:
   /usr/bin/env dotslash --help   # sanity check
   ```
 
-- **protoc** — proto codegen resolves [`bin/protoc`](bin/protoc) via DotSlash,
-  or falls back to a `protoc` on `PATH` / `$PROTOC`.
-- macOS and Linux are supported build hosts; Windows builds are best-effort
-  and not currently tested from this tree.
+- **protoc** — the Protocol Buffers compiler. The build runs this on `.proto` files and writes the Rust from this output. On macOS and Linux, [`bin/protoc`](bin/protoc) downloads it automatically. Otherwise, `protoc` must already be on `PATH` or set in `$PROTOC`.
+- macOS and Linux are the supported build hosts. A Windows host needs the
+  adjustments in [Windows](#windows).
 
 ```sh
 cargo run -p xai-grok-pager-bin              # build + launch the TUI
 cargo build -p xai-grok-pager-bin --release  # release binary: target/release/xai-grok-pager
 cargo check -p xai-grok-pager-bin            # fast validation
 ```
+
+### Windows
+
+A Windows build needs the following. Linux and macOS builds are unchanged.
+
+- **protoc 29.3 on `PATH`.** [`bin/protoc`](bin/protoc) has no Windows
+  download, so install it yourself. Get
+  [protoc-29.3-win64.zip](https://github.com/protocolbuffers/protobuf/releases/download/v29.3/protoc-29.3-win64.zip),
+  unzip it, and add its `bin` directory to `PATH`. Leave `include` next to
+  `bin`. `protoc --version` should report `libprotoc 29.3`.
 
 The binary artifact is named `xai-grok-pager`; official installs ship it as
 `grok`. On first launch it opens your browser to authenticate — see the
