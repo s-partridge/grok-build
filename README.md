@@ -88,6 +88,8 @@ A Windows build needs the following. Linux and macOS builds are unchanged.
   [protoc-29.3-win64.zip](https://github.com/protocolbuffers/protobuf/releases/download/v29.3/protoc-29.3-win64.zip),
   unzip it, and add its `bin` directory to `PATH`. Leave `include` next to
   `bin`. `protoc --version` should report `libprotoc 29.3`.
+- **Install.** After a release build, [`install.ps1`](install.ps1) copies
+  `target\release\xai-grok-pager.exe` over `%USERPROFILE%\.grok\bin\grok.exe`.
 
 The binary artifact is named `xai-grok-pager`; official installs ship it as
 `grok`. On first launch it opens your browser to authenticate — see the
